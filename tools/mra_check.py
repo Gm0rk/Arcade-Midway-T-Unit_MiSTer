@@ -65,8 +65,9 @@ demo fights' store of the level (bytes 0x458-0x45B), which the scan finds as
 MOVK 5,A0 / MOVE A0,@level,0 (exactly one in the ROM).
 
 NBA Jam and TE carry the sites of Fixed AI Difficulty (bytes 0x454-0x47F: the word
-that selects the AI's hard routines, then four program ROM words, nba_ai_scan finds
-them on its own): the start of a game's store of a CPU opponent's skill (the load of
+that selects the AI's hard routines, the game's word of human players at 0x45C (the
+option works only while it is not 0, so the attract mode's demo games are left
+alone), then four program ROM words, nba_ai_scan finds them on its own): the start of a game's store of a CPU opponent's skill (the load of
 the human's record field, which becomes MOVI h,A0, and the jump after it) and the
 catch-up's jump for the CPU players. The sets without those places (rev 1.00,
 2.00, the prototypes) have no bytes after 0x454.
@@ -221,8 +222,9 @@ def demo_scan(prog, lv):
 def nba_ai_scan(prog):
     """The sites of NBA Jam's and TE's Fixed AI Difficulty in the program ROM, found
     on their own (not by tools/tunit_nbaai.py): (the hard routines' word address
-    (word address, bit address >> 4), [(word address, flags, value)]) or None when the
-    set lacks one of the three places. Written here on its own."""
+    (word address, bit address >> 4), the human players word's word address, [(word
+    address, flags, value)]) or None when the set lacks one of the three places.
+    Written here on its own."""
     n = len(prog) // 2
     w = [prog[2 * i] | prog[2 * i + 1] << 8 for i in range(n)]
 
@@ -239,12 +241,14 @@ def nba_ai_scan(prog):
         return None
     jr = [i for i in range(c[0] - 40, c[0]) if w[i] == 0x2FE5 and w[i + 1] >> 8 == 0xC9
           and i + 2 + (w[i + 1] & 0xFF) == c[0] + 1]
-    if len(jr) != 1:
+    if len(jr) != 1 or w[jr[0] + 2] != 0x05A0:
         return None
+    # the catch-up reads the word of human players right after the JRNC: MOVE @humans,A0
+    humans = (w[jr[0] + 3] | w[jr[0] + 4] << 16) >> 4
     base = 0xFF800000 >> 4
     ent = [(base + a[0] + 1, 0, 0x09C0), (base + a[0] + 2, 1, 0), (base + a[0] + 3, 0, 0xC001),
            (base + jr[0] + 1, 0, w[jr[0] + 1] - 1)]
-    return (w[h[0] + 2] | w[h[0] + 3] << 16) >> 4, ent
+    return (w[h[0] + 2] | w[h[0] + 3] << 16) >> 4, humans, ent
 
 
 # Mortal Kombat's direct finishers: each fighter's fatality (character id: its
@@ -773,9 +777,12 @@ def main():
                 msgs.append('rom 1 is %d bytes, not 0x480 (the Fixed AI Difficulty entries end it)' % len(t))
             else:
                 hard = t[0x454] | t[0x455] << 8 | (t[0x456] | t[0x457] << 8) << 16
-                if hard != sc[0] or any(t[0x458:0x460]):
-                    msgs.append('rom 1 Fixed AI Difficulty word is %07X (the demo PC and the unused words 0), '
+                if hard != sc[0] or any(t[0x458:0x45C]):
+                    msgs.append('rom 1 Fixed AI Difficulty word is %07X (the demo PC 0), '
                                 'the program ROM\'s is %07X' % (hard, sc[0]))
+                hum = t[0x45C] | t[0x45D] << 8 | (t[0x45E] | t[0x45F] << 8) << 16
+                if hum != sc[1]:
+                    msgs.append('rom 1 human players word is %07X, the program ROM\'s is %07X' % (hum, sc[1]))
                 got = []
                 for k in range(4):
                     b = 0x460 + 8 * k
@@ -785,9 +792,9 @@ def main():
                     got.append(((hi & 0xFFF) << 16 | lo, hi >> 12, val))
                     if t[b + 6] or t[b + 7]:
                         msgs.append('rom 1 Fixed AI Difficulty entry %d has a nonzero unused word' % k)
-                if got != sc[1]:
+                if got != sc[2]:
                     msgs.append('rom 1 Fixed AI Difficulty entries %s, the program ROM\'s %s'
-                                % (['%07X/%d/%04X' % e for e in got], ['%07X/%d/%04X' % e for e in sc[1]]))
+                                % (['%07X/%d/%04X' % e for e in got], ['%07X/%d/%04X' % e for e in sc[2]]))
         if gid <= 2 and len(t) >= 2:
             # the direct finishers' sites (words 47-94, bytes 0x45E-0x4BD; word 46, 0x45C, is
             # not used): the high 12 bits of the jumps' word addresses, the low 16 bits by
