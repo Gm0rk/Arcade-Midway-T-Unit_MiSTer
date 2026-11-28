@@ -32,7 +32,7 @@ module williams_adpcm
 	input             clk,             // 96 MHz
 	input             reset,
 	input             pause,
-	input       [1:0] speed,           // sound CPU speed: 0 the board's 2 MHz, 1 / 2 / 3 about 102 / 104 / 106 %
+	input             tempo_fix,       // ADPCM Tempo: 0 MAME (the board's YM2151 clock, jt51's IRQ as it is), 1 Original (see the YM2151 clock and the FIRQ line below)
 
 	input      [15:0] prot_start,      // hidden RAM window (MAME init_*)
 	input      [15:0] prot_end,
@@ -71,11 +71,6 @@ reg         mem_ready;
 // in flight; the time lost is made up by shortening the following cycles
 // (to no less than 32 clk) so the average rate stays at 2 MHz.
 //
-// The OSD's Sound CPU Speed shaves sp_cut clk (0 to 3) off the planned cycle
-// (a fraction accumulator, 8 fraction bits, steps of 48 x (1 - 1 / ratio)),
-// so the 6809 runs 2 / 4 / 6 % faster while the YM2151 and the OKI keep their
-// clocks. At 0 nothing is shaved and the cycles are the board's.
-//
 // Settling times: the 6809 core works out its next address and register
 // values combinationally (many logic levels), so nothing samples them until
 // A_SETTLE clk after an E edge, and the read data is latched into din_r at
@@ -87,34 +82,17 @@ localparam [3:0] D_SETTLE = 4'd8;
 reg   [7:0] lag;
 reg         din_ok;              // read data latched for this cycle
 reg   [3:0] din_age;             // clk since then
-
-reg   [9:0] sp_step;             // clk shaved off each cycle x 256
-always @(posedge clk)
-	case (speed)
-		2'd1:    sp_step <= 10'd241;    // 48 x (1 - 1 / 1.02)
-		2'd2:    sp_step <= 10'd473;    // 48 x (1 - 1 / 1.04)
-		2'd3:    sp_step <= 10'd696;    // 48 x (1 - 1 / 1.06)
-		default: sp_step <= 10'd0;
-	endcase
-reg   [7:0] sp_frac;
-reg   [1:0] sp_cut;              // clk shaved off this cycle (changes at the E edge)
-wire  [9:0] sp_sum = {2'd0, sp_frac} + sp_step;   // 695 + 255 at most
-// shortening and shaving together stay within 16 clk (cycles of 32 clk or more)
-wire  [5:0] sp_cap = (sp_cut == 2'd3) ? 6'd13 : (sp_cut == 2'd2) ? 6'd14 : 6'd15;
-reg   [5:0] shorten;             // lag, sp_cut only change at the E edge
-always @(posedge clk) shorten <= (lag > {2'd0, sp_cap}) ? sp_cap : lag[5:0];
-reg   [5:0] cyc_end;             // last clk of this cycle
-always @(posedge clk) cyc_end <= 6'd47 - shorten - {4'd0, sp_cut};
+wire  [5:0] shorten = (lag > 8'd15) ? 6'd15 : lag[5:0];
+reg   [5:0] cyc_end;             // last clk of this cycle (lag only changes at the E edge)
+always @(posedge clk) cyc_end <= 6'd47 - shorten;
 wire        e_fire  = !pause && (ecnt >= cyc_end) && din_ok && (din_age >= D_SETTLE - 4'd1);   // last clk of the cycle
 
 always @(posedge clk) begin
 	fallE <= 1'b0;
 	fallQ <= 1'b0;
 	if (reset) begin
-		ecnt    <= 6'd0;
-		lag     <= 8'd0;
-		sp_frac <= 8'd0;
-		sp_cut  <= 2'd0;
+		ecnt <= 6'd0;
+		lag  <= 8'd0;
 	end
 	else if (!pause) begin
 		if (ecnt == cyc_end - 6'd12)
@@ -123,14 +101,20 @@ always @(posedge clk) begin
 			fallE <= 1'b1;
 			ecnt  <= 6'd0;
 			lag   <= lag - {2'd0, shorten} + {2'd0, ecnt - cyc_end};
-			sp_frac <= sp_sum[7:0];
-			sp_cut  <= sp_sum[9:8];
 		end
 		else if (ecnt != 6'd63)
 			ecnt <= ecnt + 6'd1;
 	end
 end
 
+// YM2151 clock: MAME uses the board's 3,579,545 Hz. Original runs the
+// chip 0.758 % faster, 3,606,686 Hz: the mean of three tone ratios measured in
+// GitHub issue #1 (370.0 to 372.8 Hz, 555.5 to 559.7 Hz, 813.8 to 820.0 Hz),
+// 13 cents higher. The timer A tempo and the DAC samples (one byte per FIRQ)
+// move with it; the OKI keeps its 1 MHz. A change applies at once.
+localparam [26:0] FM_HZ       = 27'd3579545;
+localparam [26:0] FM_HZ_DELAY = 27'd3606686;
+wire       [26:0] fm_step     = tempo_fix ? FM_HZ_DELAY : FM_HZ;
 reg  [26:0] fm_acc;
 reg         fm_cen, fm_cen_p1, fm_half;
 always @(posedge clk) begin
@@ -140,14 +124,14 @@ always @(posedge clk) begin
 		fm_acc  <= 27'd0;
 		fm_half <= 1'b0;
 	end
-	else if (fm_acc + 27'd3579545 >= 27'd96000000) begin
-		fm_acc    <= fm_acc + 27'd3579545 - 27'd96000000;
+	else if (fm_acc + fm_step >= 27'd96000000) begin
+		fm_acc    <= fm_acc + fm_step - 27'd96000000;
 		fm_cen    <= ~pause;
 		fm_half   <= ~fm_half;
 		fm_cen_p1 <= ~pause & fm_half;
 	end
 	else
-		fm_acc <= fm_acc + 27'd3579545;
+		fm_acc <= fm_acc + fm_step;
 end
 
 reg   [6:0] oki_div;
@@ -230,6 +214,7 @@ end
 //----------------------------------------------------------------------------
 
 wire        ym_irq_n;
+wire        firq_n;              // the YM2151's IRQ as the 6809 sees it (ADPCM Tempo, below)
 reg         cpu_reset_n;
 
 always @(posedge clk)
@@ -248,7 +233,7 @@ mc6809is cpu
 	.BS       (),
 	.BA       (),
 	.nIRQ     (~snd_irq),
-	.nFIRQ    (ym_irq_n),
+	.nFIRQ    (firq_n),
 	.nNMI     (1'b1),
 	.AVMA     (),
 	.BUSY     (),
@@ -346,6 +331,37 @@ jt51 ym
 	.xleft   (),
 	.xright  ()
 );
+
+// ADPCM Tempo (the OSD's Sound Options page: Original and MAME, named YM2151
+// Delay and Original in Builds 106 to 108). The music counts YM2151 timer A
+// FIRQs: 27 overflows of 71.5 us make one tick, 517.9 ticks/s. The sound
+// program's main loop masks FIRQ, writes register 14h (which resets the timer
+// A flag) and unmasks it; an overflow inside that window is reset before the
+// FIRQ is taken, and its tick is lost. jt51, like MAME, drops the IRQ line
+// within a register clock of the write, so 3 to 6 % of the ticks are lost in
+// the sound-board simulation (MAME 4.6 %) and the music plays that much slow;
+// FM and OKI pitch are not affected, DAC samples are (one byte per FIRQ).
+// Original holds the 6809's FIRQ line low IRQ_HOLD register clocks
+// (fm_cen_p1, 0.56 us) after jt51 releases it, so the FIRQ is still taken when
+// the loop unmasks: 517.0 to 517.3 ticks/s in the simulation, no FIRQ taken
+// twice (the FIRQ handler's own write is 6 us or more before its RTI).
+// Nuked-OPM, written from the chip's die, releases the line 2 to 3 register
+// clocks after the write; 4 is the hold the simulation needed. Not measured on
+// a real board. MAME passes ym_irq_n straight through; either setting
+// applies at once. Original also raises the YM2151's clock (above).
+localparam [2:0] IRQ_HOLD = 3'd4;
+reg        ym_irq_q;
+reg  [2:0] irq_hold;
+always @(posedge clk) begin
+	ym_irq_q <= ym_irq_n;
+	if (reset)
+		irq_hold <= 3'd0;
+	else if (ym_irq_n && !ym_irq_q)
+		irq_hold <= IRQ_HOLD;
+	else if (irq_hold != 3'd0 && fm_cen_p1)
+		irq_hold <= irq_hold - 3'd1;
+end
+assign firq_n = tempo_fix ? (ym_irq_n & ym_irq_q & (irq_hold == 3'd0)) : ym_irq_n;
 
 reg  [7:0] dac;                  // DAC latch
 
