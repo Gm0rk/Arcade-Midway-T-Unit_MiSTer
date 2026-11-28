@@ -32,7 +32,7 @@ Four extras across the five versions: one hidden menu, Fixed AI Difficulty (3.01
 | Feature | What it adds | OSD page |
 | --- | --- | --- |
 | Midway Menu | The design team screen, then the secret Midway menu with the Jam Info statistics (hidden audit pages on 1.00, 2.00 and the prototypes). Attract mode only | Extras |
-| Fixed AI Difficulty | Pins the computer opponents' skill: Off, or 0 (easiest) to 9. From the start of the game every computer opponent plays at the skill you pick, whatever its players' ratings and your record, and the computer players' catch-up (the help the side that is behind gets) is off; levels 6 to 9 also turn on the game's hard play routines. Your own players are left as the game has them. Applies from the next game. Rev 3.01 only. Not applied while the test menu is selected | Extras |
+| Fixed AI Difficulty | Pins the computer opponents' skill: Off, or 0 (easiest) to 9. From the start of the game every computer opponent plays at the skill you pick, whatever its players' ratings and your record, and the computer players' catch-up (the help the side that is behind gets) is off; levels 6 to 9 also turn on the game's hard play routines. Your own players are left as the game has them, and the attract mode's demo games play as without it. Applies from the next game. Rev 3.01 only. Not applied while the test menu is selected | Extras |
 | Cheats menu | The power-ups for each of the four players (big head, power-up defense and interceptions; Big Head on every version), Shot Percentage, Computer Assistance Turned Off, the hidden 3D tank game (1.00, 2.00 and 3.01) and the cheats of MAME's cheat file: infinite turbo for each player, infinite quarter and shot time, never miss a shot, dunks from anywhere and more. The list is on the NBA Jam page | Extras (Cheats) |
 | Secret Player List window | Page 1 lists the 13 secret players with name, initials, birthday and versions; Page 2 lists every cheat code as the players enter it. Set it On in the OSD, close the OSD and turn the pages with Left and Right; open the OSD to set it Off. The game waits while it is shown | Extras |
 
@@ -114,8 +114,9 @@ streak or a high Drone Difficulty).
 
 Your own players and the skill of your teammate are left as the game has them,
 and so are the game's progress counter and the changes it makes late in a
-game. The demo games between matches keep the game's own skills, except that
-levels 6 to 9 turn the hard routines on there too. The skill is set when a
+game. The demo games of the attract mode play as without the option: it works
+only while a human player is in the game (the game's word of human players is
+not 0; it is 0 in the attract mode and between games). The skill is set when a
 game starts, so a change applies from the next game; the catch-up and the
 hard routines follow at once. Set it to Off and the game's own values are
 back. It does nothing in a game with no computer opponent, and it is off while
