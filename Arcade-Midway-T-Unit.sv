@@ -54,17 +54,15 @@ assign BUTTONS   = 0;
 `include "rtl/tunit_secrets_osd.svh"
 `include "rtl/tunit_dips_osd.svh"
 `include "rtl/tunit_window_pages.svh"
-// The Sound Options page has the Attract Sound option only (Mortal Kombat,
-// Mortal Kombat II and their hacks; the page header shows for those games'
-// menu mask bits 4, 5 and 15 and is hidden for the others) and a line that
-// says a reset applies a change. The ADPCM Sound
-// CPU Speed option is left out of the OSD while it is being finished:
-// SPEED_OSD is 0, which holds the speed at 100 % whatever a saved
-// configuration has (the option's line, "P2O[18:17],ADPCM Sound CPU Speed,
-// 100% (MAME),102%,104%,106%;", goes back after the Attract Sound line with
-// SPEED_OSD set to 1).
+// The Sound Options page shows for every game. ADPCM Tempo is on it for the
+// games with the ADPCM sound board (every game but Mortal Kombat II, which has
+// the DCS board: menu mask bit 5 hides the line there); Original is the
+// default, MAME the other setting, and a change applies at once
+// (williams_adpcm.sv, tempo_fix).
+// Attract Sound and the line that says a reset applies a change are on it for
+// Mortal Kombat, Mortal Kombat II and their hacks only (menu mask bit 3,
+// osd_list).
 localparam SOUND_OSD = 1'b1;
-localparam SPEED_OSD = 1'b0;
 localparam CONF_STR = {
 	"A.MIDWAYT;;",
 	"-;",
@@ -81,13 +79,12 @@ localparam CONF_STR = {
 	"H1P1O[78:74],CRT V-Shift,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H1P1O[107:104],CRT V-Size,0,+1,+2,+3,+4,+5,+6,+7,-7,-6,-5,-4,-3,-2,-1;",
 	"H1P1O[108],CRT V-Size Mode,PVM,Cabinet;",
-	"h4P2,Sound Options;",
-	"h5HFP2,Sound Options;",
-	"hFP2,Sound Options;",
+	"P2,Sound Options;",
 	"P2-;",
-	"P2O[19],Attract Sound,Default,Always On;",
-	"P2-;",
-	"P2-,Reset to Apply Changes;",
+	"H5P2O[17],ADPCM Tempo,Original,MAME;",
+	"h3P2O[19],Attract Sound,Default,Always On;",
+	"h3P2-;",
+	"h3P2-,Reset to Apply Changes;",
 	"P3,System Options;",
 	"P3-,Dip Switches;",
 	`DIPS_OSD,
@@ -140,7 +137,7 @@ localparam CONF_STR = {
 // below; Plus has 17 fighters: its bit 12 is the fifth bit); bit 14 the
 // Fixed AI Difficulty line (MK and MK2, see below); bit 15 Mortal Kombat II
 // Plus (menu_plus), which has a Move List and a View Secrets list of its own
-// (so its lines for the stock MK2 ones hide: Move List, Sound Options).
+// (so its line for the stock MK2 one hides: Move List).
 // Mortal Kombat Plus (menu_mkp) sets bit 2 too (no class in Mortal Kombat): the Finishing
 // Moves page has lines of its own for it, hidden from the other Mortal Kombat sets.
 // Bits 2 and 12 carry the class of the loaded Mortal Kombat II revision
@@ -610,9 +607,17 @@ end
 wire [4:0] list_n      = menu_te ? WIN_NBAJAMTE_N : menu_nj ? WIN_NBAJAM_N :
                          menu_plus ? WIN_MK2PLUS_N : menu_rev4 ? WIN_MK2R4_N : menu_mk2 ? WIN_MK2_N :
                          menu_mkp ? WIN_MKPLUS_N : WIN_MK_N;
-wire       splist_on   = menu_nba & status[115];
-wire       movelist_on = osd_list & status[114];
-wire       secrets_on  = menu_plus & status[116];
+// Registered: from the game's decode, a switch reached the window's colour
+// outputs and the CRT ring buffer in one clock, 0.040 ns short at 96 MHz in
+// Build 110. A change shows a clock later.
+reg        splist_on   = 1'b0;
+reg        movelist_on = 1'b0;
+reg        secrets_on  = 1'b0;
+always @(posedge clk_sys) begin
+	splist_on   <= menu_nba & status[115];
+	movelist_on <= osd_list & status[114];
+	secrets_on  <= menu_plus & status[116];
+end
 wire       win_b;
 wire [4:0] ml_page;
 
@@ -940,6 +945,13 @@ end
 // them, and the word that selects the AI's hard routines (the one the table's
 // bytes 0x454-0x457 give, like the level word of MK) reads 1 from level 6 and
 // 0 below it. The human's own values and the CPU teammate's stay the game's.
+// The attract mode's demo games (four CPU players) run the same routines, so
+// in NBA Jam and TE the option works only while the game's word of human
+// players (a bit per player; the MRA's bytes 0x45C-0x45F give its word
+// address) is not 0: it is 0 in the attract mode and between games and is set
+// when a player presses start (a continue included). The board's CPU writes
+// of that word are followed (nba_hum), so the demo games play as without the
+// option.
 //////////////////////////////////////////////////////////////////
 
 // The early Mortal Kombat II revisions lack some finishing moves, and which
@@ -958,11 +970,14 @@ end
 
 reg  [27:0] lvl_wa  = 28'd0;    // the AI level word's word address (0: none)
 reg  [27:0] lvl_dpc = 28'd0;    // the PC (word address) after the demo fights' store of it (0: none)
+reg  [27:0] hum_wa  = 28'd0;    // NBA Jam, TE: the word of human players' word address (0: none)
+reg         nba_hum = 1'b0;     // NBA Jam, TE: the game's last write of that word was not 0
 
 always @(posedge clk_sys) begin
 	if (secrets_dl & ~secrets_dl_d) begin
 		lvl_wa  <= 28'd0;
 		lvl_dpc <= 28'd0;
+		hum_wa  <= 28'd0;
 	end
 	else if (ioctl_wr && ioctl_index == 16'd1 && ioctl_addr == 27'h454)
 		lvl_wa[15:0]   <= ioctl_dout;
@@ -972,12 +987,21 @@ always @(posedge clk_sys) begin
 		lvl_dpc[15:0]  <= ioctl_dout;
 	else if (ioctl_wr && ioctl_index == 16'd1 && ioctl_addr == 27'h45A)
 		lvl_dpc[27:16] <= ioctl_dout[11:0];
+	else if (ioctl_wr && ioctl_index == 16'd1 && ioctl_addr == 27'h45C)
+		hum_wa[15:0]   <= ioctl_dout;
+	else if (ioctl_wr && ioctl_index == 16'd1 && ioctl_addr == 27'h45E)
+		hum_wa[27:16]  <= ioctl_dout[11:0];
+
+	if (reset)
+		nba_hum <= 1'b0;
+	else if (cpu_wr && cpu_wa == hum_wa && hum_wa != 28'd0)
+		nba_hum <= (cpu_wd != 16'd0);
 end
 
 wire [3:0] lvl_sel  = status[113:110];                    // Off, then levels 0-9
 wire       lvl_test = test_sw | ~dsw[0];                  // the test menu is selected
 assign lvl_items    = (menu_mk | menu_mk2 | menu_nba) & (lvl_wa != 28'd0);
-wire       lvl_on   = lvl_items & (lvl_sel != 4'd0) & ~lvl_test;
+wire       lvl_on   = lvl_items & (lvl_sel != 4'd0) & ~lvl_test & (~menu_nba | nba_hum);   // NBA: a human plays
 wire [3:0] lvl_lev  = (lvl_sel > 4'd10) ? 4'd9 : (lvl_sel - 4'd1);
 wire [3:0] lvl_val  = menu_nba ? {3'd0, lvl_lev >= 4'd6} : lvl_lev;   // NBA Jam, TE: the hard routines' word
 
@@ -1291,7 +1315,7 @@ williams_adpcm sound
 	.clk        (clk_sys),
 	.reset      (reset | cfg_dcs),
 	.pause      (pause),
-	.speed      (SPEED_OSD ? status[18:17] : 2'd0),    // Sound CPU Speed (100 % while its OSD option is left out)
+	.tempo_fix  (~status[17]),         // ADPCM Tempo (the OSD's Sound Options page): status 0 Original (the default), 1 MAME
 
 	.prot_start (cfg_sprot_start),
 	.prot_end   (cfg_sprot_end),
