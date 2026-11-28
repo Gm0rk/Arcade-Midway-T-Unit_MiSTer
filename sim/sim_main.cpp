@@ -7,7 +7,7 @@
 //            [--wav out.wav] [--ddr-lat 24] [--ramclear] [--nosound]
 //            [--wrlog writes.txt:A:B] [--rdlog] [--debt] [--lag lag.txt]
 //            [--info mk_rom1.bin] [--osd "500:0:1;..."]
-//            [--vtiming 0|1] [--sndspeed 0-3] [--lines lines.txt] [--level ADDR:N] [--lvlwatch ADDR]
+//            [--vtiming 0|1] [--sndtempo 0|1] [--lines lines.txt] [--level ADDR:N] [--lvlwatch ADDR]
 //             [--lvldemo PC]
 //            [--dcslog samples.bin] [--dcstrace dsp.txt:A:B]
 //            [--dcsstate regs.bin:A:B]
@@ -82,10 +82,7 @@
 //              frame (default 0), at most this many lines (default 400)
 //  CK_GAP      (environment): clocks to wait after a --cheat send before the next
 //              one may start (default 0)
-//  --sndspeed  the OSD's ADPCM Sound CPU Speed: 0 100 %, 1 102 %, 2 104 %,
-//              3 106 %
-//  SND_RATE    (environment): at the end, print the ADPCM sound CPU's E edges
-//              and their rate in MHz over the whole run
+//  --sndtempo  the OSD's ADPCM Tempo: 1 Original (the default, as in the core), 0 MAME
 //  --vtiming   the OSD's Video Timing: 0 native 289-line frames (54.7 Hz),
 //              1 277 lines (57 Hz)
 //  --lines     write a line per frame: frame, lines from one VSync to the
@@ -280,7 +277,7 @@ int main(int argc, char **argv) {
 	Verilated::commandArgs(argc, argv);
 	std::string game = "mk", rom0, rom3, out = "frames", snap = "", presses = "", wav = "", trace = "", wrlog = "", lagpath = "";
 	std::string info, osds, dcslog, linespath, dcstrace, dcsstate, cheats;
-	int frames = 100, dsw = -1, vtiming = 0, sndspeed = 0;
+	int frames = 100, dsw = -1, vtiming = 0, sndtempo = 1;
 	bool lvl_on = false, lvl_watch = false; uint32_t lvl_addr = 0, lvl_dpc = 0; int lvl_val = 0;
 	long lvl_r = 0, lvl_w = 0, lvl_hist[16] = {0}, lvl_lines = 0;
 	bool lvl_demo_d = false;
@@ -320,7 +317,7 @@ int main(int argc, char **argv) {
 		else if (a == "--dcstrace") dcstrace = next();
 		else if (a == "--dcsstate") dcsstate = next();
 		else if (a == "--vtiming") vtiming = atoi(next().c_str());
-		else if (a == "--sndspeed") sndspeed = atoi(next().c_str());
+		else if (a == "--sndtempo") sndtempo = atoi(next().c_str());
 		else if (a == "--ai") {
 			std::string v = next(); size_t p0 = 0; int n = 0;
 			while (p0 < v.size() && n < 4) {
@@ -466,7 +463,7 @@ int main(int argc, char **argv) {
 	top->ck_start = 0; top->ck_wr = 0; top->ck_waddr = 0; top->ck_wdata = 0;
 	top->pause = 0;
 	top->vtiming = vtiming & 1;
-	top->sndspeed = sndspeed & 3;
+	top->sndtempo = sndtempo & 1;
 	top->lvl_on = lvl_on; top->lvl_addr = lvl_addr; top->lvl_dpc = lvl_dpc; top->lvl_val = lvl_val & 15;
 	top->ai_en = ai_en;
 	{
@@ -725,9 +722,6 @@ int main(int argc, char **argv) {
 		for (size_t i = 0; i < v.size() && i < 20; i++)
 			fprintf(stderr, "rdhist %08X (bit %08X)  IE0 %ld  IE1 %ld\n", v[i].first, v[i].first << 4, v[i].second.first, v[i].second.second);
 	}
-	if (getenv("SND_RATE") && cyc > 0)
-		fprintf(stderr, "ADPCM sound CPU: %u E edges in %llu clocks = %.4f MHz\n", top->dbg_snd_e,
-		        (unsigned long long)cyc, (double)top->dbg_snd_e * 96.0 / (double)cyc);
 	w.close();
 	if (dcsf) fclose(dcsf);
 	if (dcstf) fclose(dcstf);
