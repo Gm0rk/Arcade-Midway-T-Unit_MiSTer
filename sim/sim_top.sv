@@ -17,7 +17,7 @@ module sim_top
 	input             reset,
 	input             pause,
 	input             vtiming,       // Video Timing option: 0 native, 1 57 Hz
-	input       [1:0] sndspeed,      // ADPCM Sound CPU Speed option: 0 100 %, 1 102 %, 2 104 %, 3 106 %
+	input             sndtempo,      // ADPCM Tempo option: 0 MAME, 1 Original
 
 	// game configuration (the top level's game table)
 	input       [2:0] prot_id,
@@ -90,7 +90,6 @@ module sim_top
 	output            dbg_retire,
 	output            dbg_blit_busy,
 	output            dbg_snd_wr,
-	output reg [31:0] dbg_snd_e,     // ADPCM sound CPU E edges since reset
 	output     [15:0] dbg_snd_data,
 	output            dbg_dcs_we,      // DCS: a sample copied into the DAC queue
 	output     [15:0] dbg_dcs_smp,
@@ -132,10 +131,6 @@ wire signed [15:0] adpcm_audio, dcs_audio;
 assign audio = dcs ? dcs_audio : adpcm_audio;
 
 assign dbg_snd_wr   = snd_wr;
-always @(posedge clk) begin
-	if (reset) dbg_snd_e <= 32'd0;
-	else if (sound.fallE) dbg_snd_e <= dbg_snd_e + 32'd1;
-end
 assign dbg_snd_data = snd_data;
 assign dbg_dcs_we    = dcs_board.board.f_push & dcs_board.board.ce;
 assign dbg_dcs_smp   = dcs_board.board.f_pd;
@@ -311,7 +306,7 @@ williams_adpcm sound
 	.clk        (clk),
 	.reset      (reset | dcs | snd_off),
 	.pause      (pause),
-	.speed      (sndspeed),
+	.tempo_fix  (sndtempo),
 
 	.prot_start (sprot_start),
 	.prot_end   (sprot_end),
