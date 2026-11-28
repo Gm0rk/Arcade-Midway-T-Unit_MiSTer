@@ -12,7 +12,8 @@ mra/_alternatives/_<Game>/. Each MRA carries
     Secrets and cheats, tools/tunit_secrets.py) and, for MK and MK2 at byte
     0x400, the fight variables the finishing-move player follows and the
     AI level word of Fixed AI Difficulty (tools/tunit_fmoves.py); for NBA Jam
-    and TE, at 0x454, the sites of Fixed AI Difficulty (tools/tunit_nbaai.py);
+    and TE, at 0x454, the sites of Fixed AI Difficulty and the game's word of
+    human players (tools/tunit_nbaai.py);
     all need --zips: they are found in the set's own program ROM. A set with its own
     extras (hbmame_sets.py hide_extras: Mortal Kombat II Plus) has the game
     id with the flag instead of the table, and the OSD shows the hack's Move
@@ -322,7 +323,8 @@ def main():
                 out.append('\t\t<!-- finishing moves: %s -->' % escape('; '.join(fm_notes)))
             ai, ai_note = tunit_nbaai.part(prog) if gid in (L.G_NBAJAM, L.G_NBAJAMTE) else (b'', '')
             if ai:
-                # at bytes 0x454-0x47F (rtl "Fixed AI Difficulty"): the hard routines' word, the program ROM words
+                # at bytes 0x454-0x47F (rtl "Fixed AI Difficulty"): the hard routines' word, the word of human
+                # players (0x45C), the program ROM words
                 out.append('\t\t<!-- Fixed AI Difficulty (tools/tunit_nbaai.py): %s -->' % escape(ai_note))
                 out.append('\t\t<part repeat="%d">00</part>' % (tunit_nbaai.TABLE_BASE - len(table)))
                 out.append('\t\t<part>')
