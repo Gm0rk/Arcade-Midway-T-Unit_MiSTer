@@ -511,18 +511,26 @@ assign cpu_rdata = (mem_rdata & pt_k) | pt_q;
 
 // write patches: the value stored for a CPU write to a pt_store entry's word,
 // decoded from the CPU's own address on the clock b_addr takes it, so it is
-// valid whenever the registered copy is
-reg         wp_hit;
-reg  [15:0] wp_q;
-integer     wp_i;
-always @(posedge clk) begin
-	wp_hit <= 1'b0;
+// valid whenever the registered copy is. Each entry's match is registered
+// (wp_m: the compare of the CPU's address only); the hit and the value (the
+// last matching entry, as before) are formed from it after the clock. Timing:
+// with the hit and the value registered directly, CPU address -> compare ->
+// any-of-16 -> wp_q enable missed 96 MHz by 0.150 ns in Build 109.
+// The main RAM test uses the entry's address: it equals the CPU's on a match.
+reg  [15:0] wp_m;
+integer     wp_i, wp_j;
+always @(posedge clk)
 	for (wp_i = 0; wp_i < 16; wp_i = wp_i + 1)
-		if (pt_store[wp_i] && pt_en[wp_i] && mem_addr == pt_addr[28 * wp_i +: 28] &&
-		    ((mem_addr[27:18] != 10'h004) || cpu_st[21])) begin
-			wp_hit <= 1'b1;
-			wp_q   <= pt_data[16 * wp_i +: 16];
-		end
+		wp_m[wp_i] <= pt_store[wp_i] && pt_en[wp_i] && mem_addr == pt_addr[28 * wp_i +: 28] &&
+		              ((pt_addr[28 * wp_i + 18 +: 10] != 10'h004) || cpu_st[21]);
+
+wire        wp_hit = |wp_m;
+reg  [15:0] wp_q;
+always @(*) begin
+	wp_q = 16'd0;
+	for (wp_j = 0; wp_j < 16; wp_j = wp_j + 1)
+		if (wp_m[wp_j])
+			wp_q = pt_data[16 * wp_j +: 16];
 end
 
 wire [15:0] ram_wdata = wp_hit ? wp_q : b_wdata;   // the data of a main RAM write
@@ -530,17 +538,25 @@ wire [15:0] ram_wdata = wp_hit ? wp_q : b_wdata;   // the data of a main RAM wri
 localparam P_NONE = 3'd0, P_MK = 3'd1, P_NBAJAM = 3'd2, P_NBAJAMTE = 3'd3,
            P_JDREDD = 3'd4, P_MK2 = 3'd5;
 
-// protection windows (MAME init_mktunit, init_nbajam_common, init_jdreddp, init_mk2)
-wire pw_mk     = (prot_id == P_MK) && (wa[27:16] == 12'h01B) && (wa[15:12] <= 4'h6);  // 0x01B00000-0x01B6FFFF
-wire pw_nba    = (prot_id == P_NBAJAM) && (wa >= 28'h01B1402) && (wa <= 28'h01B2503);
-wire pw_te1    = (prot_id == P_NBAJAMTE) && (wa >= 28'h01B15F4) && (wa <= 28'h01B37F5);
-wire pw_te2    = (prot_id == P_NBAJAMTE) && (wa >= 28'h01B95F4) && (wa <= 28'h01BB7F5);
-wire pw_jd     = (prot_id == P_JDREDD) && (wa[27:16] == 12'h01B);                      // 0x01B00000-0x01BFFFFF
-wire pw_mk2w   = (prot_id == P_MK2) && ((wa[27:1] == 27'h0079063) || (wa[27:1] == 27'h007A141));
-wire pw_mk2d   = (prot_id == P_MK2) && ((wa[27:1] == 27'h00D0C87) || (wa[27:2] == 26'h0068F43));
-wire pw_mk2s   = (prot_id == P_MK2) && (wa[27:1] == 27'h00D0C8E);
-wire pw_mk2c   = (prot_id == P_MK2) && ((wa[27:1] == 27'h00ECE8F) || (wa[27:1] == 27'h00EF7C9));
-wire pw_turbo  = mk_turbo && (wa == 28'hFFFFF40);
+// protection windows (MAME init_mktunit, init_nbajam_common, init_jdreddp, init_mk2).
+// Decoded from the CPU's address on the clock b_addr takes it, so each is the
+// decode of wa at every clock. Timing: decoded from wa, a window's range
+// compares, sel_prot and then the write queue's input or cpu_sd_addr were one
+// clock, 0.156 ns short at 96 MHz in Build 110.
+reg pw_mk = 1'b0, pw_nba = 1'b0, pw_te1 = 1'b0, pw_te2 = 1'b0, pw_jd = 1'b0,
+    pw_mk2w = 1'b0, pw_mk2d = 1'b0, pw_mk2s = 1'b0, pw_mk2c = 1'b0, pw_turbo = 1'b0;
+always @(posedge clk) begin
+	pw_mk    <= (prot_id == P_MK) && (mem_addr[27:16] == 12'h01B) && (mem_addr[15:12] <= 4'h6);  // 0x01B00000-0x01B6FFFF
+	pw_nba   <= (prot_id == P_NBAJAM) && (mem_addr >= 28'h01B1402) && (mem_addr <= 28'h01B2503);
+	pw_te1   <= (prot_id == P_NBAJAMTE) && (mem_addr >= 28'h01B15F4) && (mem_addr <= 28'h01B37F5);
+	pw_te2   <= (prot_id == P_NBAJAMTE) && (mem_addr >= 28'h01B95F4) && (mem_addr <= 28'h01BB7F5);
+	pw_jd    <= (prot_id == P_JDREDD) && (mem_addr[27:16] == 12'h01B);                      // 0x01B00000-0x01BFFFFF
+	pw_mk2w  <= (prot_id == P_MK2) && ((mem_addr[27:1] == 27'h0079063) || (mem_addr[27:1] == 27'h007A141));
+	pw_mk2d  <= (prot_id == P_MK2) && ((mem_addr[27:1] == 27'h00D0C87) || (mem_addr[27:2] == 26'h0068F43));
+	pw_mk2s  <= (prot_id == P_MK2) && (mem_addr[27:1] == 27'h00D0C8E);
+	pw_mk2c  <= (prot_id == P_MK2) && ((mem_addr[27:1] == 27'h00ECE8F) || (mem_addr[27:1] == 27'h00EF7C9));
+	pw_turbo <= mk_turbo && (mem_addr == 28'hFFFFF40);
+end
 wire sel_prot  = pw_mk | pw_nba | pw_te1 | pw_te2 | pw_jd | pw_mk2w | pw_mk2d | pw_mk2s | pw_mk2c | pw_turbo;
 
 wire sel_vram  = (wa[27:18] == 10'h000);
