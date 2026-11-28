@@ -33,12 +33,20 @@ skill, for the whole game:
 The human's own value, the CPU teammate's 0 and the game's own end-of-game
 adjustment (which only matters to the next game's start) are not changed.
 
+The attract mode's demo games (four CPU players) run the same routines, so
+the board applies all of this only while the game's word of human players
+(a bit per player, read by the catch-up routine, MOVE @humans,A0) is not 0:
+it is 0 in the attract mode and between games, and set when a player
+presses start (a continue included). The board follows the CPU's writes of
+the word.
+
 Sets whose program lacks the word and the two routines (NBA Jam rev 1.00,
 2.00 and the prototypes) have no such option.
 
 The table: ROM index 1, from byte 0x454 (the top level's "Fixed AI Difficulty"
 section): the hard word's word address (28 bits, low word first), the demo
-store's PC (0: not used), two unused words, then from byte 0x460 four
+store's PC (0: not used), the word of human players' word address (28
+bits, low word first, bytes 0x45C-0x45F), then from byte 0x460 four
 entries of four words: word address low, {flags, word address high 12 bits},
 value, unused. Flag bit 12 of the second word: the value is the level's
 immediate (the board's 2 x level - 10), the entry's own value is not used.
@@ -69,6 +77,7 @@ SKIP = 14                       # JRNE +1 (skips the SUBK 4,A0)
 CATCH = [0x2FE5, 0xC913, 0x05A0, X, X, 0x4C01, 0x27C0, 0xCA0D, 0x198E, 0x51C1, 0xCA0A,
          0x05A0, X, X, 0xCB05, 0x1B60, 0x0D5F, X, X, 0xCA01, 0x5642, 0x96C0, 0xB040, 0x0440]
 JRNC = 1                        # JRNC store: its displacement less one lands on CLR A2
+HUMANS = 3                      # MOVE @humans,A0: the word of human players' address
 CLR = 20
 STORE = 21
 
@@ -82,8 +91,9 @@ NENTRIES = 4
 
 
 def sites(prog_bytes):
-    """(hard word's bit address, [(program word index, original word, new word or
-    None for the level's immediate)]) or None (a pattern not found, or not once)."""
+    """(hard word's bit address, human players word's bit address, [(program word
+    index, original word, new word or None for the level's immediate)]) or None (a
+    pattern not found, or not once)."""
     p = Prog(prog_bytes)
     a = p.find(INIT)
     b = p.find(CATCH)
@@ -101,7 +111,7 @@ def sites(prog_bytes):
         (a + SKIP, p.w[a + SKIP], JR_1),
         (b + JRNC, jr, jr - 1),
     ]
-    return p.u32(a + HARD), patches
+    return p.u32(a + HARD), p.u32(b + HUMANS), patches
 
 
 def part(prog_bytes):
@@ -110,17 +120,19 @@ def part(prog_bytes):
     r = sites(prog_bytes)
     if r is None:
         return b'', 'Fixed AI Difficulty sites not found'
-    hard, patches = r
+    hard, humans, patches = r
     w = [0] * ((ENTRY_BASE - TABLE_BASE) // 2 + 4 * NENTRIES)
     h = hard >> 4
     w[0], w[1] = h & 0xFFFF, h >> 16
+    u = humans >> 4
+    w[4], w[5] = u & 0xFFFF, u >> 16
     for n, (i, orig, new) in enumerate(patches):
         wa = (0xFF800000 >> 4) + i
         k = (ENTRY_BASE - TABLE_BASE) // 2 + 4 * n
         w[k] = wa & 0xFFFF
         w[k + 1] = (DYN if new is None else 0) | (wa >> 16)
         w[k + 2] = 0 if new is None else new
-    note = 'hard word %08X, %s' % (hard, ', '.join(
+    note = 'hard word %08X, human players %08X, %s' % (hard, humans, ', '.join(
         '%08X %04X->%s' % (0xFF800000 + 16 * i, o, 'level' if n is None else '%04X' % n)
         for i, o, n in patches))
     return struct.pack('<%dH' % len(w), *w), note
@@ -128,9 +140,11 @@ def part(prog_bytes):
 
 def entries(table):
     """Decode the part's bytes (from byte 0x454) as the board does: (hard word's
-    word address, [(word address, flags, value)]) with unused entries left out."""
+    word address, human players word's word address, [(word address, flags,
+    value)]) with unused entries left out."""
     w = struct.unpack('<%dH' % (len(table) // 2), table)
     hard = w[0] | (w[1] & 0xFFF) << 16
+    humans = w[4] | (w[5] & 0xFFF) << 16
     out = []
     for n in range(NENTRIES):
         k = (ENTRY_BASE - TABLE_BASE) // 2 + 4 * n
@@ -139,7 +153,7 @@ def entries(table):
         wa = w[k] | (w[k + 1] & 0xFFF) << 16
         if wa:
             out.append((wa, w[k + 1] >> 12, w[k + 2]))
-    return hard, out
+    return hard, humans, out
 
 
 if __name__ == '__main__':
